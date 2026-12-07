@@ -1,8 +1,9 @@
 api_version: 1.0.0
 instrument:
   vendor: Falcon
-  model: QArraySimulator
+  model: 1
   identifier: QARRAY
+  instrument_type: dc_voltage_source
   description: Simulated Quantum Dot Device using QArray
 protocol:
   type: Custom
