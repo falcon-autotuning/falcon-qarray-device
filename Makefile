@@ -51,7 +51,6 @@ build: configure
 test: build
 	@echo "Running tests for $(PRESET)..."
 	PLPLOT_LIB=$(CURDIR)/vcpkg_installed/x64-linux-dynamic/share/plplot/data \
-	LD_LIBRARY_PATH=$(CURDIR)/vcpkg_installed/x64-linux-dynamic/lib:$$LD_LIBRARY_PATH \
 	ctest --preset $(PRESET) --output-on-failure
 
 install: build

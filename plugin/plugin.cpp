@@ -46,6 +46,7 @@ struct PluginState {
   std::vector<std::string> gate_names;
   char instrument_name[PLUGIN_MAX_STRING_LEN] = {0};
   std::deque<GateScanConfig> scan_history; // Maintains history of up to 2
+  int64_t bins = 1;
 };
 
 static PluginState g_plugin_state;
@@ -115,6 +116,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
     g_plugin_state.device = std::make_unique<falcon::qarray::Device>(cfg_path);
     g_plugin_state.gate_names = g_plugin_state.device->gate_names();
     g_plugin_state.scan_history.clear();
+    g_plugin_state.bins = 1;
     g_plugin_state.initialized = true;
 
     QARRAY_LOG_INFO("QArray plugin initialized with config '%s', %zu gates found",
@@ -267,12 +269,17 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
     }
     int64_t ch = v_channel->value.i64_val;
     std::string gate = get_gate_name_for_channel(static_cast<size_t>(ch));
+    double volt = 0.0;
     if (gate.empty()) {
-      QARRAY_LOG_ERROR("Channel %ld out of bounds for gate list", ch);
-      return 1;
+      if (ch < 1 || ch > 16) {
+        QARRAY_LOG_ERROR("Channel %ld out of bounds for gate list", ch);
+        return 1;
+      }
+      QARRAY_LOG_DEBUG("GET_VOLTAGE unmapped channel %ld, returning 0.0", ch);
+    } else {
+      auto volts = g_plugin_state.device->voltages();
+      volt = volts.count(gate) ? volts.at(gate) : 0.0;
     }
-    auto volts = g_plugin_state.device->voltages();
-    double volt = volts.count(gate) ? volts.at(gate) : 0.0;
 
     Variable out = {};
     out.type = PARAM_TYPE_DOUBLE;
@@ -328,6 +335,28 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
 
   if (std::strcmp(cmd->command, "SCAN") == 0) {
     return execute_scan_internal(/*differential=*/false, resp);
+  }
+
+  if (std::strcmp(cmd->command, "SET_BINS") == 0) {
+    const Variable *v_res = get_param("resolution");
+    if (!v_res && p_count > 0) {
+      v_res = param_storage_get(cmd->params, 0);
+    }
+    if (!v_res || v_res->value.i64_val <= 0) {
+      QARRAY_LOG_ERROR("SET_BINS missing positive resolution parameter");
+      return 1;
+    }
+    g_plugin_state.bins = v_res->value.i64_val;
+    return 0;
+  }
+
+  if (std::strcmp(cmd->command, "GET_BINS") == 0) {
+    Variable out = {};
+    out.type = PARAM_TYPE_INT64;
+    std::strncpy(out.name, "resolution", PLUGIN_MAX_STRING_LEN - 1);
+    out.value.i64_val = g_plugin_state.bins;
+    plugin_response_push(resp, &out);
+    return 0;
   }
 
   if (std::strcmp(cmd->command, "RESET") == 0) {

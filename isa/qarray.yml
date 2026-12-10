@@ -9,83 +9,333 @@ protocol:
   type: Custom
   name: QArray
 io:
-  - name: config_path
-    type: string
-    role: setting
-    description: Path to device YAML configuration file
-  - name: min
+- name: config_path
+  type: string
+  role: setting
+  description: Path to device YAML configuration file
+- name: min
+  type: float
+  role: setting
+  unit: V
+  description: X axis start voltage
+- name: max
+  type: float
+  role: setting
+  unit: V
+  description: X axis end voltage
+- name: resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: axis
+  type: int
+  role: setting
+  description: Scan axis dimension, either 0 or 1 where 0 is for a 1D sweep and 1
+    is the second dimension
+- name: output_stream
+  type: buffer
+  role: input
+  unit: V
+  element_type: float
+  description: Measurement trace or 2D raster output stream
+- name: source1_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source1_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source1_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source2_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source2_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source2_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source3_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source3_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source3_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source4_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source4_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source4_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source5_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source5_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source5_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source6_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source6_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source6_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source7_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source7_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source7_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source8_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source8_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source8_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source9_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source9_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source9_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source10_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source10_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source10_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source11_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source11_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source11_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source12_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source12_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source12_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source13_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source13_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source13_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source14_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source14_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source14_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source15_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source15_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source15_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+- name: source16_voltage
+  type: float
+  role: output
+  description: Voltage to set on gate
+  unit: V
+- name: source16_measured_voltage
+  type: float
+  role: input
+  description: Measured DC voltage on gate
+  unit: V
+- name: source16_resolution
+  type: int
+  role: setting
+  description: Scan resolution points per axis
+channel_groups:
+- name: source
+  description: Simulated DC gate voltage sources
+  channel_parameter:
+    name: channel
+    type: int
+    min: 1
+    max: 16
+    description: Gate voltage channel index
+  io_types:
+  - name: voltage
+    suffix: voltage
     type: float
-    role: setting
+    role: output
     unit: V
-    description: X axis start voltage
-  - name: max
+    description: Voltage to set on gate
+  - name: measured_voltage
+    suffix: measured_voltage
     type: float
-    role: setting
+    role: input
     unit: V
-    description: X axis end voltage
+    description: Measured DC voltage on gate
   - name: resolution
+    suffix: resolution
     type: int
     role: setting
     description: Scan resolution points per axis
-  - name: axis
-    type: int
-    role: setting
-    description: Scan axis dimension, either 0 or 1 where 0 is for a 1D sweep and 1 is the second dimension
-  - name: output_stream
-    type: buffer
-    role: input
-    unit: V
-    element_type: float
-    description: Measurement trace or 2D raster output stream
-channel_groups:
-  - name: source
-    description: Simulated DC gate voltage sources
-    channel_parameter:
-      name: channel
-      type: int
-      min: 1
-      max: 256
-      description: Gate voltage channel index
-    io_types:
-      - suffix: voltage
-        type: float
-        role: inout
-        unit: V
-        description: Voltage to set on gate
 commands:
   SET_VOLTAGE:
     description: Set DC voltage for gate channel
     channel_group: source
     parameters:
-      - io: voltage
+    - io: voltage
     outputs: []
   GET_VOLTAGE:
     description: Read DC voltage for gate channel
     channel_group: source
     parameters: []
     outputs:
-      - voltage
+    - voltage
   CONFIGURE_SCAN:
     description: configures a 1D scan on a gate. Maintains a history of 2
     channel_group: source
     parameters:
-      - io: min
-      - io: max
-      - io: resolution
-      - io: axis
+    - io: min
+    - io: max
+    - io: resolution
+    - io: axis
     outputs: []
   DIFFERENTIAL_SCAN:
     description: Returns the differentiated signal
+    channel_group: source
     parameters: []
     outputs:
-      - output_stream
+    - output_stream
   SCAN:
     description: Returns the sensor trace stream
     channel_group: source
     parameters: []
     outputs:
-      - output_stream
+    - output_stream
   RESET:
     description: Reset device state
     parameters: []
     outputs: []
+  SET_BINS:
+    description: Set number of samples/bins
+    channel_group: source
+    parameters:
+      - io: resolution
+    outputs: []
+  GET_BINS:
+    description: Get number of samples/bins
+    channel_group: source
+    parameters: []
+    outputs:
+      - resolution

@@ -177,6 +177,8 @@ static void test_differential_scan_ray(void **state) {
       "  local diff_scan = instrument_call_stack.new({\n"
       "    instrument = \"QARRAY\",\n"
       "    command = \"DIFFERENTIAL_SCAN\",\n"
+      "    group = \"source\",\n"
+      "    channel = 1,\n"
       "  })\n"
       "  local res = ctx:call(diff_scan)\n"
       "  ctx:log(\"DIFFERENTIAL_SCAN ray finished\")\n"
@@ -227,6 +229,8 @@ static void test_scan_2d(void **state) {
       "  local diff_scan = instrument_call_stack.new({\n"
       "    instrument = \"QARRAY\",\n"
       "    command = \"DIFFERENTIAL_SCAN\",\n"
+      "    group = \"source\",\n"
+      "    channel = 1,\n"
       "  })\n"
       "  local res = ctx:call(diff_scan)\n"
       "  ctx:log(\"DIFFERENTIAL_SCAN 2D finished\")\n"
@@ -255,6 +259,49 @@ static void test_scan_2d(void **state) {
   map_free(map);
 }
 
+static void test_get_and_set_bins(void **state) {
+  (void)state;
+  const char *script =
+      "function main(ctx)\n"
+      "  local set_bins = instrument_call_stack.new({\n"
+      "    instrument = \"QARRAY\",\n"
+      "    command = \"SET_BINS\",\n"
+      "    channel_group = \"source\",\n"
+      "    channel = 1,\n"
+      "  })\n"
+      "  ctx:call(set_bins, 20)\n"
+      "  local get_bins = instrument_call_stack.new({\n"
+      "    instrument = \"QARRAY\",\n"
+      "    command = \"GET_BINS\",\n"
+      "    channel_group = \"source\",\n"
+      "    channel = 1,\n"
+      "  })\n"
+      "  ctx:call(get_bins)\n"
+      "end\n";
+
+  Map *map = map_new();
+  const Result *output = perform_measurement(script, map);
+
+  assert_non_null(output);
+  assert_string_equal(output->status, "success");
+  assert_true(output->step_count >= 2);
+
+  bool found_get_bins = false;
+  for (int i = 0; i < output->step_count; i++) {
+    if (strcmp(output->steps[i].verb, "GET_BINS") == 0) {
+      found_get_bins = true;
+      assert_int_equal(output->steps[i].return_count, 1);
+      assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_INT64);
+      assert_int_equal(output->steps[i].returns[0].value.i_val, 20);
+      break;
+    }
+  }
+  assert_true(found_get_bins);
+
+  free_result(output);
+  map_free(map);
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -269,6 +316,8 @@ int main(int argc, char **argv) {
       cmocka_unit_test_setup_teardown(test_differential_scan_ray, test_setup_server_fixture,
                                       test_teardown_server_fixture),
       cmocka_unit_test_setup_teardown(test_scan_2d, test_setup_server_fixture,
+                                      test_teardown_server_fixture),
+      cmocka_unit_test_setup_teardown(test_get_and_set_bins, test_setup_server_fixture,
                                       test_teardown_server_fixture),
   };
 
