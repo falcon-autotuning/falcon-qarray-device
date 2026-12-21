@@ -1,6 +1,6 @@
 {
   "name": "falcon-qarray-device",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Simulation wrapper and instrument-plugin-api compliant plugin for qarray quantum dot device simulator.",
   "homepage": "https://github.com/falcon-autotuning/falcon-qarray-device",
   "license": "MPL-2.0",

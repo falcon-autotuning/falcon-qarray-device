@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
   falcon-qarray-device
-  VERSION 1.1.1
+  VERSION 1.2.0
   DESCRIPTION "A simulation wrapper and instrument plugin for QArray quantum dot simulations."
   HOMEPAGE_URL "https://github.com/falcon-autotuning/falcon-qarray-device"
   LANGUAGES C CXX
@@ -194,6 +194,7 @@ if(BUILD_TESTS)
     target_compile_definitions(qarray-instrument-test PRIVATE
       BUILD_PLUGIN_PATH="$<TARGET_FILE:qarray_plugin>"
       TEST_DEVICE_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/config/test-qarray-device.yml"
+      TEST_MULTI_SENSOR_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/config/test-2s.yml"
     )
 
     target_include_directories(qarray-instrument-test PRIVATE

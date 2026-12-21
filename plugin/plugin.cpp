@@ -37,6 +37,14 @@ struct GateScanConfig {
   int axis = 0;
 };
 
+struct CachedScan {
+  bool valid = false;
+  size_t n_points = 0;
+  size_t n_sensors = 0;
+  std::vector<double> sensor_output;
+  std::vector<double> differentiated_signal;
+};
+
 struct PluginState {
   std::mutex mutex;
   bool initialized = false;
@@ -45,7 +53,8 @@ struct PluginState {
   std::string config_path;
   std::vector<std::string> gate_names;
   char instrument_name[PLUGIN_MAX_STRING_LEN] = {0};
-  std::deque<GateScanConfig> scan_history; // Maintains history of up to 2
+  std::deque<GateScanConfig> scan_history;
+  CachedScan cached_scan;
   int64_t bins = 1;
 };
 
@@ -116,6 +125,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
     g_plugin_state.device = std::make_unique<falcon::qarray::Device>(cfg_path);
     g_plugin_state.gate_names = g_plugin_state.device->gate_names();
     g_plugin_state.scan_history.clear();
+    g_plugin_state.cached_scan = {};
     g_plugin_state.bins = 1;
     g_plugin_state.initialized = true;
 
@@ -134,70 +144,136 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
   }
 }
 
-static uint8_t execute_scan_internal(bool differential, PluginResponse *resp) {
+static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential, PluginResponse *resp) {
   if (g_plugin_state.scan_history.empty()) {
     QARRAY_LOG_ERROR("Scan requested but no scan configuration set");
     return 1;
   }
 
-  std::vector<double> stream_data;
+  uint8_t p_count = cmd ? param_storage_count(cmd->params) : 0;
+  auto get_cmd_param = [&](const char *name) -> const Variable * {
+    for (uint8_t i = 0; i < p_count; i++) {
+      const Variable *var = param_storage_get(cmd->params, i);
+      if (var && std::strncmp(var->name, name, PLUGIN_MAX_STRING_LEN) == 0) {
+        return var;
+      }
+    }
+    return nullptr;
+  };
+
+  int64_t ch = 0;
+  if (const Variable *v_channel = get_cmd_param("source")) {
+    ch = v_channel->value.i64_val;
+  } else if (const Variable *v_channel2 = get_cmd_param("channel")) {
+    ch = v_channel2->value.i64_val;
+  }
+
   const char *scan_verb = differential ? "DIFFERENTIAL_SCAN" : "SCAN";
 
-  if (g_plugin_state.scan_history.size() == 1) {
-    // 1D scan on a single gate
-    const auto &cfg = g_plugin_state.scan_history.back();
-    auto result = g_plugin_state.device->scan_1d(cfg.gate_name, {cfg.min_v, cfg.max_v}, cfg.resolution);
-    if (differential && result.has_sensor && !result.differentiated_signal.empty()) {
-      stream_data = std::move(result.differentiated_signal);
-    } else if (result.has_sensor && !result.sensor_output.empty()) {
-      stream_data = std::move(result.sensor_output);
-    } else {
-      stream_data.assign(cfg.resolution, 0.0);
-    }
-  } else {
-    // We have 2 configurations in history
-    const auto &cfg1 = g_plugin_state.scan_history[0];
-    const auto &cfg2 = g_plugin_state.scan_history[1];
-
-    if (cfg1.axis != cfg2.axis) {
-      // 2D Scan across 2 orthogonal axes (e.g. axis 0 and axis 1)
-      const auto &x_cfg = (cfg1.axis == 0) ? cfg1 : cfg2;
-      const auto &y_cfg = (cfg1.axis == 1) ? cfg1 : cfg2;
-      int res = x_cfg.resolution; // Assuming resolution from x or max
-      auto result = g_plugin_state.device->scan_2d(
-          x_cfg.gate_name, y_cfg.gate_name,
-          {x_cfg.min_v, x_cfg.max_v},
-          {y_cfg.min_v, y_cfg.max_v},
-          res);
-
-      if (differential && result.has_sensor && !result.differentiated_signal.empty()) {
-        stream_data = std::move(result.differentiated_signal);
-      } else if (result.has_sensor && !result.sensor_output.empty()) {
-        stream_data = std::move(result.sensor_output);
-      } else {
-        stream_data.assign(res * res, 0.0);
+  if (!g_plugin_state.cached_scan.valid) {
+    auto store_cache = [](size_t n_points, bool has_sensor,
+                          std::vector<double> sens_out,
+                          const std::vector<int> &sens_shape,
+                          std::vector<double> diff_sig) {
+      auto &cache = g_plugin_state.cached_scan;
+      cache = {};
+      cache.valid = true;
+      cache.n_points = n_points;
+      if (has_sensor && !sens_out.empty()) {
+        if (n_points > 0 && sens_out.size() % n_points == 0) {
+          cache.n_sensors = sens_out.size() / n_points;
+        } else if (!sens_shape.empty() && sens_shape.back() > 0) {
+          cache.n_sensors = static_cast<size_t>(sens_shape.back());
+        } else {
+          cache.n_sensors = 1;
+        }
+        cache.sensor_output = std::move(sens_out);
+        cache.differentiated_signal = std::move(diff_sig);
       }
+    };
+
+    if (g_plugin_state.scan_history.size() == 1) {
+      // 1D scan on a single gate
+      const auto &cfg = g_plugin_state.scan_history.back();
+      auto result = g_plugin_state.device->scan_1d(cfg.gate_name, {cfg.min_v, cfg.max_v}, cfg.resolution);
+      store_cache(static_cast<size_t>(cfg.resolution), result.has_sensor,
+                  std::move(result.sensor_output), result.sensor_output_shape,
+                  std::move(result.differentiated_signal));
     } else {
-      // Ray Scan: both gates vary simultaneously along the same axis (e.g. axis 0)
-      std::map<std::string, double> start_map;
-      std::map<std::string, double> end_map;
-      start_map[cfg1.gate_name] = cfg1.min_v;
-      end_map[cfg1.gate_name] = cfg1.max_v;
-      start_map[cfg2.gate_name] = cfg2.min_v;
-      end_map[cfg2.gate_name] = cfg2.max_v;
+      const GateScanConfig *x_cfg = nullptr;
+      const GateScanConfig *y_cfg = nullptr;
+      for (const auto &cfg : g_plugin_state.scan_history) {
+        if (cfg.axis == 0 && !x_cfg) {
+          x_cfg = &cfg;
+        } else if (cfg.axis == 1 && !y_cfg) {
+          y_cfg = &cfg;
+        }
+      }
 
-      int res = cfg2.resolution > 0 ? cfg2.resolution : cfg1.resolution;
-      auto result = g_plugin_state.device->scan_ray(start_map, end_map, res);
-
-      if (differential && result.has_sensor && !result.differentiated_signal.empty()) {
-        stream_data = std::move(result.differentiated_signal);
-      } else if (result.has_sensor && !result.sensor_output.empty()) {
-        stream_data = std::move(result.sensor_output);
+      if (x_cfg && y_cfg) {
+        // 2D Scan across 2 orthogonal axes (axis 0 and axis 1)
+        int res = x_cfg->resolution;
+        auto result = g_plugin_state.device->scan_2d(
+            x_cfg->gate_name, y_cfg->gate_name,
+            {x_cfg->min_v, x_cfg->max_v},
+            {y_cfg->min_v, y_cfg->max_v},
+            res);
+        store_cache(static_cast<size_t>(res) * static_cast<size_t>(res), result.has_sensor,
+                    std::move(result.sensor_output), result.sensor_output_shape,
+                    std::move(result.differentiated_signal));
       } else {
-        stream_data.assign(res, 0.0);
+        // Ray Scan: vary all configured gates simultaneously along the same axis
+        std::map<std::string, double> start_map;
+        std::map<std::string, double> end_map;
+        int res = 0;
+        for (const auto &cfg : g_plugin_state.scan_history) {
+          start_map[cfg.gate_name] = cfg.min_v;
+          end_map[cfg.gate_name] = cfg.max_v;
+          if (cfg.resolution > 0) {
+            res = cfg.resolution;
+          }
+        }
+        auto result = g_plugin_state.device->scan_ray(start_map, end_map, res);
+        store_cache(static_cast<size_t>(res), result.has_sensor,
+                    std::move(result.sensor_output), result.sensor_output_shape,
+                    std::move(result.differentiated_signal));
       }
     }
   }
+
+  const auto &cache = g_plugin_state.cached_scan;
+  const std::vector<double> &source =
+      (differential && !cache.differentiated_signal.empty())
+          ? cache.differentiated_signal
+          : cache.sensor_output;
+
+  std::vector<double> stream_data;
+  size_t sensor_idx = 0;
+  if (cache.n_sensors == 0 || source.empty()) {
+    stream_data.assign(cache.n_points, 0.0);
+  } else {
+    size_t n_gates = g_plugin_state.gate_names.size();
+    if (ch > 0 && static_cast<size_t>(ch) > n_gates) {
+      sensor_idx = static_cast<size_t>(ch) - n_gates - 1;
+      if (sensor_idx >= cache.n_sensors) {
+        QARRAY_LOG_ERROR(
+            "Getter channel %ld maps to sensor index %zu, but device has %zu sensor(s)",
+            ch, sensor_idx, cache.n_sensors);
+        return 1;
+      }
+    }
+    if (cache.n_sensors == 1) {
+      stream_data = source;
+    } else {
+      stream_data.resize(cache.n_points);
+      for (size_t i = 0; i < cache.n_points; ++i) {
+        stream_data[i] = source[i * cache.n_sensors + sensor_idx];
+      }
+    }
+  }
+
+  QARRAY_LOG_DEBUG("%s ch=%ld -> sensor_idx=%zu/%zu, %zu samples",
+                   scan_verb, ch, sensor_idx, cache.n_sensors, stream_data.size());
 
   const char *buf_id = data_manager_create_buffer(
       "qarray", scan_verb, INST_DATA_FLOAT64, stream_data.size(), stream_data.data());
@@ -254,6 +330,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
       return 1;
     }
     g_plugin_state.device->set_voltage(gate, volt);
+    g_plugin_state.cached_scan.valid = false;
     QARRAY_LOG_DEBUG("SET_VOLTAGE gate %s (channel %ld) = %f", gate.c_str(), ch, volt);
     return 0;
   }
@@ -319,10 +396,21 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
     cfg.resolution = static_cast<int>(v_res->value.i64_val);
     cfg.axis = v_axis ? static_cast<int>(v_axis->value.i64_val) : 0;
 
-    if (g_plugin_state.scan_history.size() >= 2) {
-      g_plugin_state.scan_history.pop_front();
+    bool updated = false;
+    for (auto &existing : g_plugin_state.scan_history) {
+      if (existing.gate_name == gate) {
+        existing = cfg;
+        updated = true;
+        break;
+      }
     }
-    g_plugin_state.scan_history.push_back(cfg);
+    if (!updated) {
+      if (g_plugin_state.scan_history.size() >= 16) {
+        g_plugin_state.scan_history.pop_front();
+      }
+      g_plugin_state.scan_history.push_back(cfg);
+    }
+    g_plugin_state.cached_scan.valid = false;
     QARRAY_LOG_INFO("CONFIGURE_SCAN for %s (ch %ld): [%f, %f], res=%d, axis=%d (history size=%zu)",
                     gate.c_str(), ch, cfg.min_v, cfg.max_v, cfg.resolution, cfg.axis,
                     g_plugin_state.scan_history.size());
@@ -330,11 +418,11 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
   }
 
   if (std::strcmp(cmd->command, "DIFFERENTIAL_SCAN") == 0) {
-    return execute_scan_internal(/*differential=*/true, resp);
+    return execute_scan_internal(cmd, /*differential=*/true, resp);
   }
 
   if (std::strcmp(cmd->command, "SCAN") == 0) {
-    return execute_scan_internal(/*differential=*/false, resp);
+    return execute_scan_internal(cmd, /*differential=*/false, resp);
   }
 
   if (std::strcmp(cmd->command, "SET_BINS") == 0) {
@@ -366,6 +454,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
       }
     }
     g_plugin_state.scan_history.clear();
+    g_plugin_state.cached_scan = {};
     return 0;
   }
 
@@ -376,6 +465,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
 INSTRUMENT_PLUGIN_API void plugin_shutdown(void) {
   std::lock_guard<std::mutex> lock(g_plugin_state.mutex);
   g_plugin_state.scan_history.clear();
+  g_plugin_state.cached_scan = {};
   g_plugin_state.device.reset();
   g_plugin_state.interp.reset();
   g_plugin_state.initialized = false;
