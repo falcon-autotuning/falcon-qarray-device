@@ -3,6 +3,7 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(falcon-qarray-device_tests
   test_device.cpp
   test_scan_physics.cpp
+  test_noise.cpp
 )
 
 target_include_directories(falcon-qarray-device_tests

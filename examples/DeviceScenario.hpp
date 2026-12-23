@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -11,9 +13,14 @@ namespace falcon::qarray::examples {
 namespace fs = std::filesystem;
 
 inline std::string make_config(const fs::path &directory,
-                               const std::string &carrier) {
+                               const std::string &carrier,
+                               double noise_amplitude = 0.0) {
   if (carrier != "electrons" && carrier != "holes") {
     throw std::invalid_argument("Unsupported charge carrier");
+  }
+  if (!std::isfinite(noise_amplitude) || noise_amplitude < 0.0) {
+    throw std::invalid_argument(
+        "Noise amplitude must be finite and nonnegative");
   }
 
   fs::create_directories(directory);
@@ -61,7 +68,11 @@ physical_parameters:
   file << R"yaml(
   temperature: 0.1
   coulomb_peak_width: 0.0005
-  noise_amplitude: 0.0
+  noise_amplitude: )yaml";
+
+  file << std::setprecision(17) << noise_amplitude;
+
+  file << R"yaml(
   charging_energy: 0.013
 )yaml";
 
