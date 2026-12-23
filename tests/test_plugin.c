@@ -9,7 +9,7 @@
 
 ISA_TEST_UTILS_EXPORT Path *path_new(const char *initial_path);
 
-#define ISA_PATH "../../../isa/isa/qarray.yml"
+#define ISA_PATH "../../isa/qarray.yml"
 #define PLUGIN_OBJ "libqarray_plugin.so"
 
 static const char *kInstrumentName = "QARRAY";
@@ -36,7 +36,6 @@ static int global_group_setup(void **state) {
                           TEST_DEVICE_CONFIG_PATH, NULL);
 
   ctx->config_path = path_clone(ctx->env.config_dir);
-  path_push(ctx->config_path, "tests");
   path_push(ctx->config_path, "config");
   path_push(ctx->config_path, "my-qarray.yml");
 
@@ -335,7 +334,6 @@ static int multi_sensor_group_setup(void **state) {
                           TEST_MULTI_SENSOR_CONFIG_PATH, NULL);
 
   ctx->config_path = path_clone(ctx->env.config_dir);
-  path_push(ctx->config_path, "tests");
   path_push(ctx->config_path, "config");
   path_push(ctx->config_path, "my-qarray.yml");
 

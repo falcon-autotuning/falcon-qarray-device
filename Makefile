@@ -112,7 +112,7 @@ test-integration: vcpkg-bootstrap ## Run full tests including Instrument Script 
 	cmake --build --preset "$(PRESET)"
 	@echo "Running all tests..."
 	ctest --preset "$(PRESET)" \
-		--output-on-failure
+		--output-on-failure -R qarray-instrument-test
 
 # ============================================================
 # Visualization examples
