@@ -4,6 +4,7 @@ build/
 vcpkg/
 vcpkg_installed/
 compile_commands.json
+my-vcpkg-triplets
 
 __pycache__/
 *.pyc
