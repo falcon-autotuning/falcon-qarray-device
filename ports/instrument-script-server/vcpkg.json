@@ -1,0 +1,59 @@
+{
+  "name": "instrument-script-server",
+  "version-string": "2.0.25",
+  "description": "a modular, process-isolated system for controlling scientific instruments for FAlCon use",
+  "dependencies": [
+    "vcpkg-cmake",
+    "vcpkg-cmake-config",
+    "grpc",
+    "protobuf",
+    "lua",
+    "nlohmann-json",
+    "spdlog",
+    "sol2",
+    "cxxopts",
+    "yaml-cpp",
+    "boost-interprocess",
+    "boost-date-time",
+    "cxxopts",
+    "json-schema-validator",
+    "yaml-config-validator",
+    {
+      "name": "instrument-data",
+      "version>=": "1.1.8"
+    },
+    {
+      "name": "instrument-plugin-api",
+      "version>=": "2.0.2",
+      "features": [
+        "plugin",
+        "host"
+      ]
+    },
+    {
+      "name": "instrument-log",
+      "version>=": "1.0.5"
+    },
+    {
+      "name": "instrument-call-stack",
+      "version>=": "1.0.6",
+      "features": [
+        "lua"
+      ]
+    },
+    {
+      "name": "instrument-domain",
+      "version>=": "1.0.0",
+      "features": [
+        "lua"
+      ]
+    },
+    {
+      "name": "instrument-target",
+      "version>=": "1.0.0",
+      "features": [
+        "lua"
+      ]
+    }
+  ]
+}

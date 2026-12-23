@@ -5,12 +5,10 @@
 #include <instrument-plugin.h>
 #include <plugin-api.h>
 
-#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <dlfcn.h>
-#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <pybind11/embed.h>
@@ -21,10 +19,14 @@ namespace py = pybind11;
 
 static const char PLUGIN_NAME[] = "QArraySimulator";
 
-#define QARRAY_LOG_INFO(fmt, ...) LOG_INFO("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
-#define QARRAY_LOG_DEBUG(fmt, ...) LOG_DEBUG("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
-#define QARRAY_LOG_WARN(fmt, ...) LOG_WARN("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
-#define QARRAY_LOG_ERROR(fmt, ...) LOG_ERROR("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
+#define QARRAY_LOG_INFO(fmt, ...)                                              \
+  LOG_INFO("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
+#define QARRAY_LOG_DEBUG(fmt, ...)                                             \
+  LOG_DEBUG("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
+#define QARRAY_LOG_WARN(fmt, ...)                                              \
+  LOG_WARN("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
+#define QARRAY_LOG_ERROR(fmt, ...)                                             \
+  LOG_ERROR("Plugin", PLUGIN_NAME, fmt, ##__VA_ARGS__)
 
 namespace {
 
@@ -85,7 +87,7 @@ INSTRUMENT_PLUGIN_API PluginMetadata plugin_get_metadata(void) {
 }
 
 INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
-  std::lock_guard<std::mutex> lock(g_plugin_state.mutex);
+  std::scoped_lock lock(g_plugin_state.mutex);
 
   if (config != nullptr) {
     std::strncpy(g_plugin_state.instrument_name, config->instrument_name,
@@ -98,7 +100,8 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
     cJSON *json = cJSON_Parse(config->custom);
     if (json != nullptr) {
       cJSON *item = cJSON_GetObjectItem(json, "config_path");
-      if (item != nullptr && cJSON_IsString(item) && item->valuestring != nullptr) {
+      if (item != nullptr && (cJSON_IsString(item) != 0) &&
+          item->valuestring != nullptr) {
         cfg_path = item->valuestring;
       }
       cJSON_Delete(json);
@@ -109,10 +112,12 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
   }
 
   try {
-    // Dynamically promote the libpython symbols already linked into this process to RTLD_GLOBAL,
-    // so Python C-extensions (like math.so) can resolve PyFloat_Type etc. without crashing.
+    // Dynamically promote the libpython symbols already linked into this
+    // process to RTLD_GLOBAL, so Python C-extensions (like math.so) can resolve
+    // PyFloat_Type etc. without crashing.
     Dl_info dlinfo;
-    if (dladdr(reinterpret_cast<void *>(&Py_Initialize), &dlinfo) && dlinfo.dli_fname) {
+    if (dladdr(reinterpret_cast<void *>(&Py_Initialize), &dlinfo) &&
+        dlinfo.dli_fname) {
       dlopen(dlinfo.dli_fname, RTLD_NOW | RTLD_GLOBAL | RTLD_NOLOAD);
     }
 
@@ -121,7 +126,8 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
     }
 
     g_plugin_state.config_path = cfg_path;
-    QARRAY_LOG_INFO("Initializing QArray device with config '%s'...", cfg_path.c_str());
+    QARRAY_LOG_INFO("Initializing QArray device with config '%s'...",
+                    cfg_path.c_str());
     g_plugin_state.device = std::make_unique<falcon::qarray::Device>(cfg_path);
     g_plugin_state.gate_names = g_plugin_state.device->gate_names();
     g_plugin_state.scan_history.clear();
@@ -129,11 +135,13 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
     g_plugin_state.bins = 1;
     g_plugin_state.initialized = true;
 
-    QARRAY_LOG_INFO("QArray plugin initialized with config '%s', %zu gates found",
-                    cfg_path.c_str(), g_plugin_state.gate_names.size());
+    QARRAY_LOG_INFO(
+        "QArray plugin initialized with config '%s', %zu gates found",
+        cfg_path.c_str(), g_plugin_state.gate_names.size());
     return 0;
   } catch (const py::error_already_set &e) {
-    QARRAY_LOG_ERROR("Python exception during QArray device init: %s", e.what());
+    QARRAY_LOG_ERROR("Python exception during QArray device init: %s",
+                     e.what());
     return 1;
   } catch (const std::exception &e) {
     QARRAY_LOG_ERROR("Failed to initialize QArray device: %s", e.what());
@@ -144,7 +152,8 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_initialize(const PluginConfig *config) {
   }
 }
 
-static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential, PluginResponse *resp) {
+static uint8_t execute_scan_internal(const PluginCommand *cmd,
+                                     bool differential, PluginResponse *resp) {
   if (g_plugin_state.scan_history.empty()) {
     QARRAY_LOG_ERROR("Scan requested but no scan configuration set");
     return 1;
@@ -171,31 +180,31 @@ static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential
   const char *scan_verb = differential ? "DIFFERENTIAL_SCAN" : "SCAN";
 
   if (!g_plugin_state.cached_scan.valid) {
-    auto store_cache = [](size_t n_points, bool has_sensor,
-                          std::vector<double> sens_out,
-                          const std::vector<int> &sens_shape,
-                          std::vector<double> diff_sig) {
-      auto &cache = g_plugin_state.cached_scan;
-      cache = {};
-      cache.valid = true;
-      cache.n_points = n_points;
-      if (has_sensor && !sens_out.empty()) {
-        if (n_points > 0 && sens_out.size() % n_points == 0) {
-          cache.n_sensors = sens_out.size() / n_points;
-        } else if (!sens_shape.empty() && sens_shape.back() > 0) {
-          cache.n_sensors = static_cast<size_t>(sens_shape.back());
-        } else {
-          cache.n_sensors = 1;
-        }
-        cache.sensor_output = std::move(sens_out);
-        cache.differentiated_signal = std::move(diff_sig);
-      }
-    };
+    auto store_cache =
+        [](size_t n_points, bool has_sensor, std::vector<double> sens_out,
+           const std::vector<int> &sens_shape, std::vector<double> diff_sig) {
+          auto &cache = g_plugin_state.cached_scan;
+          cache = {};
+          cache.valid = true;
+          cache.n_points = n_points;
+          if (has_sensor && !sens_out.empty()) {
+            if (n_points > 0 && sens_out.size() % n_points == 0) {
+              cache.n_sensors = sens_out.size() / n_points;
+            } else if (!sens_shape.empty() && sens_shape.back() > 0) {
+              cache.n_sensors = static_cast<size_t>(sens_shape.back());
+            } else {
+              cache.n_sensors = 1;
+            }
+            cache.sensor_output = std::move(sens_out);
+            cache.differentiated_signal = std::move(diff_sig);
+          }
+        };
 
     if (g_plugin_state.scan_history.size() == 1) {
       // 1D scan on a single gate
       const auto &cfg = g_plugin_state.scan_history.back();
-      auto result = g_plugin_state.device->scan_1d(cfg.gate_name, {cfg.min_v, cfg.max_v}, cfg.resolution);
+      auto result = g_plugin_state.device->scan_1d(
+          cfg.gate_name, {cfg.min_v, cfg.max_v}, cfg.resolution);
       store_cache(static_cast<size_t>(cfg.resolution), result.has_sensor,
                   std::move(result.sensor_output), result.sensor_output_shape,
                   std::move(result.differentiated_signal));
@@ -214,15 +223,15 @@ static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential
         // 2D Scan across 2 orthogonal axes (axis 0 and axis 1)
         int res = x_cfg->resolution;
         auto result = g_plugin_state.device->scan_2d(
-            x_cfg->gate_name, y_cfg->gate_name,
-            {x_cfg->min_v, x_cfg->max_v},
-            {y_cfg->min_v, y_cfg->max_v},
-            res);
-        store_cache(static_cast<size_t>(res) * static_cast<size_t>(res), result.has_sensor,
-                    std::move(result.sensor_output), result.sensor_output_shape,
+            x_cfg->gate_name, y_cfg->gate_name, {x_cfg->min_v, x_cfg->max_v},
+            {y_cfg->min_v, y_cfg->max_v}, res);
+        store_cache(static_cast<size_t>(res) * static_cast<size_t>(res),
+                    result.has_sensor, std::move(result.sensor_output),
+                    result.sensor_output_shape,
                     std::move(result.differentiated_signal));
       } else {
-        // Ray Scan: vary all configured gates simultaneously along the same axis
+        // Ray Scan: vary all configured gates simultaneously along the same
+        // axis
         std::map<std::string, double> start_map;
         std::map<std::string, double> end_map;
         int res = 0;
@@ -256,9 +265,9 @@ static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential
     if (ch > 0 && static_cast<size_t>(ch) > n_gates) {
       sensor_idx = static_cast<size_t>(ch) - n_gates - 1;
       if (sensor_idx >= cache.n_sensors) {
-        QARRAY_LOG_ERROR(
-            "Getter channel %ld maps to sensor index %zu, but device has %zu sensor(s)",
-            ch, sensor_idx, cache.n_sensors);
+        QARRAY_LOG_ERROR("Getter channel %ld maps to sensor index %zu, but "
+                         "device has %zu sensor(s)",
+                         ch, sensor_idx, cache.n_sensors);
         return 1;
       }
     }
@@ -272,11 +281,12 @@ static uint8_t execute_scan_internal(const PluginCommand *cmd, bool differential
     }
   }
 
-  QARRAY_LOG_DEBUG("%s ch=%ld -> sensor_idx=%zu/%zu, %zu samples",
-                   scan_verb, ch, sensor_idx, cache.n_sensors, stream_data.size());
+  QARRAY_LOG_DEBUG("%s ch=%ld -> sensor_idx=%zu/%zu, %zu samples", scan_verb,
+                   ch, sensor_idx, cache.n_sensors, stream_data.size());
 
-  const char *buf_id = data_manager_create_buffer(
-      "qarray", scan_verb, INST_DATA_FLOAT64, stream_data.size(), stream_data.data());
+  const char *buf_id =
+      data_manager_create_buffer("qarray", scan_verb, INST_DATA_FLOAT64,
+                                 stream_data.size(), stream_data.data());
   if (!buf_id) {
     QARRAY_LOG_ERROR("Failed to create data buffer for %s", scan_verb);
     return 1;
@@ -319,7 +329,8 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
     }
     const Variable *v_volt = get_param("voltage");
     if (!v_channel || !v_volt) {
-      QARRAY_LOG_ERROR("SET_VOLTAGE missing channel (source) or voltage parameter");
+      QARRAY_LOG_ERROR(
+          "SET_VOLTAGE missing channel (source) or voltage parameter");
       return 1;
     }
     int64_t ch = v_channel->value.i64_val;
@@ -331,7 +342,8 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
     }
     g_plugin_state.device->set_voltage(gate, volt);
     g_plugin_state.cached_scan.valid = false;
-    QARRAY_LOG_DEBUG("SET_VOLTAGE gate %s (channel %ld) = %f", gate.c_str(), ch, volt);
+    QARRAY_LOG_DEBUG("SET_VOLTAGE gate %s (channel %ld) = %f", gate.c_str(), ch,
+                     volt);
     return 0;
   }
 
@@ -411,9 +423,10 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
       g_plugin_state.scan_history.push_back(cfg);
     }
     g_plugin_state.cached_scan.valid = false;
-    QARRAY_LOG_INFO("CONFIGURE_SCAN for %s (ch %ld): [%f, %f], res=%d, axis=%d (history size=%zu)",
-                    gate.c_str(), ch, cfg.min_v, cfg.max_v, cfg.resolution, cfg.axis,
-                    g_plugin_state.scan_history.size());
+    QARRAY_LOG_INFO("CONFIGURE_SCAN for %s (ch %ld): [%f, %f], res=%d, axis=%d "
+                    "(history size=%zu)",
+                    gate.c_str(), ch, cfg.min_v, cfg.max_v, cfg.resolution,
+                    cfg.axis, g_plugin_state.scan_history.size());
     return 0;
   }
 
@@ -463,7 +476,7 @@ INSTRUMENT_PLUGIN_API uint8_t plugin_execute_command(const PluginCommand *cmd,
 }
 
 INSTRUMENT_PLUGIN_API void plugin_shutdown(void) {
-  std::lock_guard<std::mutex> lock(g_plugin_state.mutex);
+  std::scoped_lock lock(g_plugin_state.mutex);
   g_plugin_state.scan_history.clear();
   g_plugin_state.cached_scan = {};
   g_plugin_state.device.reset();

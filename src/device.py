@@ -1,9 +1,16 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import yaml
 from qarray import ChargeSensedDotArray, DotArray
+from qarray.noise_models import WhiteNoise
+from qarray.qarray_types import (
+    CddNonMaxwell,
+    CdsNonMaxwell,
+    CgdNonMaxwell,
+    CgsNonMaxwell,
+)
 
 DEFAULT_VOLTAGE = 0.0
 
@@ -19,29 +26,53 @@ class Device:
     n_dots: int
     gate_names: list[str]
     voltages: dict[str, float]
+    model: ChargeSensedDotArray | DotArray
 
-    def __init__(self, config: str | dict[str, "Any"]):
-        """
-        Initializes the Device from a YAML configuration file.
+    def __init__(self, config: str | Path | dict[str, Any]):
+        config_dir = None
+        if isinstance(config, Path):
+            config_dir = config.parent
 
-        Args:
-            config_path: The path to the YAML configuration file.
-        """
-        if isinstance(config, str):
-            if "\n" in config or ":" in config:
-                config = yaml.safe_load(config)
-            else:
-                config_loc = Path(config)
-                with config_loc.open("r") as f:
+            with config.open("r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
+
+        elif isinstance(config, str):
+            possible_path = Path(config)
+
+            if "\n" not in config and possible_path.is_file():
+                config_dir = possible_path.parent
+
+                with possible_path.open("r", encoding="utf-8") as f:
                     config = yaml.safe_load(f)
-        assert not isinstance(config, str), "The config did not get converted propertly"
+
+            else:
+                config = yaml.safe_load(config)
+
+        if not isinstance(config, dict):
+            raise TypeError("Device configuration must be a dictionary")
+
         self.n_dots = int(config["n_dots"])
-        self.gate_names = config["gate_names"]
+        self.gate_names = list(config["gate_names"])
         self.voltages = {name: DEFAULT_VOLTAGE for name in self.gate_names}
         self.sensor_config = config.get("sensor_config")
         self.capacitances_config = config.get("capacitances", {})
 
-        Cdd, Cgd, Cds, Cgs = self._load_or_generate_capacitances(config)
+        physical = config.get("physical_parameters", {})
+        self.charge_carrier = str(physical.get("charge_carrier", "electrons"))
+        self.temperature = float(physical.get("temperature", 0.1))
+        self.coulomb_peak_width = float(physical.get("coulomb_peak_width", 0.0005))
+        self.noise_amplitude = float(physical.get("noise_amplitude", 0.05))
+        self.charging_energy = float(physical.get("charging_energy", 0.013))
+        if self.charge_carrier not in ("electrons", "holes"):
+            raise ValueError(f"Unsupported charge carrier: {self.charge_carrier}")
+
+        self.carrier_sign = -1 if self.charge_carrier == "electrons" else 1
+
+        Cdd, Cgd, Cds, Cgs = self._load_or_generate_capacitances(config_dir)
+
+        # --------------------------------------------------
+        # Construct QArray model
+        # --------------------------------------------------
 
         if self.sensor_config:
             self.model = ChargeSensedDotArray(
@@ -49,30 +80,56 @@ class Device:
                 Cgd=Cgd,
                 Cds=Cds,
                 Cgs=Cgs,
-                charge_carrier="electrons",
-                T=0.1,
+                charge_carrier=self.charge_carrier,
+                coulomb_peak_width=self.coulomb_peak_width,
+                T=self.temperature,
+                noise_model=WhiteNoise(amplitude=self.noise_amplitude),
             )
-            # self.model.charge_carrier = "electrons"
-            # self.model.update_capacitance_matrices(Cdd, Cgd, Cds, Cgs)
+
         else:
             self.model = DotArray(
                 Cdd=Cdd,
                 Cgd=Cgd,
-                charge_carrier="electron",
-                T=0.1,
+                charge_carrier=self.charge_carrier,
+                T=self.temperature,
             )
 
-    def _load_or_generate_capacitances(self, config_dir: Path | dict[str, Any]):
+    def _charge_sensed_model(self) -> ChargeSensedDotArray | None:
+        if isinstance(self.model, ChargeSensedDotArray):
+            return self.model
+
+        return None
+
+    def _load_or_generate_capacitances(
+        self,
+        config_dir: Path | None,
+    ) -> tuple[CddNonMaxwell, CgdNonMaxwell, CdsNonMaxwell, CgsNonMaxwell]:
         """Loads capacitance matrices from .npy files, YAML, or generates default ones."""
 
         def load_or_get_matrix(key):
-            """Load from .npy if value is a string, else assume it's a list/array."""
-            val = self.capacitances_config.get(key)
-            if val is None:
+
+            value = self.capacitances_config.get(key)
+
+            if value is None:
                 return None
-            if isinstance(val, str) and isinstance(config_dir, Path):
-                return np.load(config_dir / val)
-            return np.array(val)
+
+            if isinstance(value, str):
+                path = Path(value)
+
+                if not path.is_absolute():
+                    if config_dir is None:
+                        raise ValueError(
+                            f"Cannot resolve relative path for {key}: {value}"
+                        )
+
+                    path = config_dir / path
+
+                return np.asarray(
+                    np.load(path, allow_pickle=False),
+                    dtype=float,
+                )
+
+            return np.asarray(value, dtype=float)
 
         Cdd = load_or_get_matrix("Cdd")
         Cgd = load_or_get_matrix("Cgd")
@@ -102,7 +159,42 @@ class Device:
                     if sensor_gate in self.gate_names:
                         gate_idx = self.gate_names.index(sensor_gate)
                         Cgs[i, gate_idx] = 1.0
+        n_sensors = len(self.sensor_config or {})
+        n_gates = len(self.gate_names)
 
+        expected_shapes = {
+            "Cdd": (self.n_dots, self.n_dots),
+            "Cgd": (self.n_dots, n_gates),
+        }
+
+        if self.sensor_config:
+            expected_shapes.update(
+                {
+                    "Cds": (n_sensors, self.n_dots),
+                    "Cgs": (n_sensors, n_gates),
+                }
+            )
+
+        matrices = {
+            "Cdd": Cdd,
+            "Cgd": Cgd,
+            "Cds": Cds,
+            "Cgs": Cgs,
+        }
+
+        for name, shape in expected_shapes.items():
+            matrix = matrices[name]
+
+            if matrix.shape != shape:
+                raise ValueError(f"{name} has shape {matrix.shape}; expected {shape}")
+
+            if not np.all(np.isfinite(matrix)):
+                raise ValueError(f"{name} contains non-finite values")
+
+        Cdd = cast(CddNonMaxwell, Cdd)
+        Cgd = cast(CgdNonMaxwell, Cgd)
+        Cds = cast(CdsNonMaxwell, Cds)
+        Cgs = cast(CgsNonMaxwell, Cgs)
         return Cdd, Cgd, Cds, Cgs
 
     def set_voltage(self, gate_name: str, value: float):
@@ -143,19 +235,51 @@ class Device:
         x_min, x_max = x_range
         y_min, y_max = y_range
 
-        vg = self.model.gate_voltage_composer.do2d(
-            x_gate, x_min, x_max, resolution, y_gate, y_min, y_max, resolution
+        if x_gate not in self.gate_names:
+            raise ValueError(f"Unknown x gate: {x_gate}")
+
+        if y_gate not in self.gate_names:
+            raise ValueError(f"Unknown y gate: {y_gate}")
+
+        if x_gate == y_gate:
+            raise ValueError("X and Y gates must be different")
+
+        if resolution < 2:
+            raise ValueError("Resolution must be at least 2")
+
+        if x_min == x_max or y_min == y_max:
+            raise ValueError("Scan ranges must have nonzero width")
+
+        base_voltages = np.array(
+            [self.voltages[g] for g in self.gate_names],
+            dtype=float,
         )
-        base_voltages = np.array([self.voltages[g] for g in self.gate_names])[
-            np.newaxis, np.newaxis, :
-        ]
-        # Apply DC offsets
-        try:
-            vg += base_voltages
-        except Exception as e:
-            raise ValueError(
-                f"The model's n_gates is: {self.model.n_gate}. Sim output shape was {vg.shape} but DAC base voltages shape was {base_voltages.shape}. The error was {e}"
-            )
+
+        x_values = np.linspace(
+            x_min,
+            x_max,
+            resolution,
+        )
+
+        y_values = np.linspace(
+            y_min,
+            y_max,
+            resolution,
+        )
+
+        xx, yy = np.meshgrid(
+            x_values,
+            y_values,
+        )
+
+        vg = np.broadcast_to(
+            base_voltages,
+            (resolution, resolution, len(self.gate_names)),
+        ).copy()
+
+        vg[:, :, self.gate_names.index(x_gate)] += xx
+
+        vg[:, :, self.gate_names.index(y_gate)] += yy
 
         result = {
             "x_gate": x_gate,
@@ -165,16 +289,30 @@ class Device:
             "resolution": resolution,
         }
 
-        if self.sensor_config:
-            sensor_output, charge_states = self.model.charge_sensor_open(vg)
+        sensor_model = self._charge_sensed_model()
+
+        if sensor_model is not None:
+            sensor_output, charge_states = sensor_model.charge_sensor_open(
+                self.carrier_sign * vg
+            )
             result["sensor_output"] = sensor_output
             result["charge_states"] = charge_states
-            dz_dv = np.gradient(sensor_output, axis=0) + np.gradient(
-                sensor_output, axis=1
+            dx = np.linspace(x_min, x_max, resolution)
+            dy = np.linspace(y_min, y_max, resolution)
+
+            dz_dy, dz_dx = np.gradient(
+                sensor_output,
+                dy,
+                dx,
+                axis=(0, 1),
             )
-            result["differentiated_signal"] = dz_dv
+
+            result["differentiated_signal"] = np.hypot(
+                dz_dx,
+                dz_dy,
+            )
         else:
-            charge_states = self.model.ground_state_open(vg)
+            charge_states = self.model.ground_state_open(self.carrier_sign * vg)
             result["charge_states"] = charge_states
 
         return result
@@ -196,33 +334,58 @@ class Device:
 
         v_min, v_max = v_range
 
-        vg = self.model.gate_voltage_composer.do1d(
-            gate=gate, min=v_min, max=v_max, res=resolution
+        if resolution < 2:
+            raise ValueError("Resolution must be at least 2")
+
+        if v_min == v_max:
+            raise ValueError("Scan range must have nonzero width")
+
+        base_voltages = np.array(
+            [self.voltages[g] for g in self.gate_names],
+            dtype=float,
         )
 
-        # Apply DC offsets
-        base_voltages = np.array([self.voltages[g] for g in self.gate_names])
-        vg += base_voltages
+        vg = np.tile(
+            base_voltages,
+            (resolution, 1),
+        )
+
+        gate_index = self.gate_names.index(gate)
+
+        sweep_voltages = np.linspace(
+            v_min,
+            v_max,
+            resolution,
+        )
+
+        vg[:, gate_index] += sweep_voltages
 
         # Apply the scan to the target gate
 
         result = {"gate": gate, "v_range": v_range, "resolution": resolution}
 
-        dv = np.gradient(
-            np.linspace(
-                v_min,
-                v_max,
-                resolution,
+        sweep_voltages = np.linspace(
+            v_min,
+            v_max,
+            resolution,
+        )
+
+        sensor_model = self._charge_sensed_model()
+
+        if sensor_model is not None:
+            sensor_output, charge_states = sensor_model.charge_sensor_open(
+                self.carrier_sign * vg
             )
-        ).reshape(-1, 1)
-        if self.sensor_config:
-            sensor_output, charge_states = self.model.charge_sensor_open(vg)
             result["sensor_output"] = sensor_output
             result["charge_states"] = charge_states
-            dz_dv = np.gradient(sensor_output, axis=0) / dv
+            dz_dv = np.gradient(
+                sensor_output,
+                sweep_voltages,
+                axis=0,
+            )
             result["differentiated_signal"] = dz_dv
         else:
-            charge_states = self.model.ground_state_open(vg)
+            charge_states = self.model.ground_state_open(self.carrier_sign * vg)
             result["charge_states"] = charge_states
 
         return result
@@ -240,10 +403,10 @@ class Device:
             A dictionary containing the ray sweep results, with gate voltages and simulation results.
         """
         # Validate that all gates in start and end are valid
-        for gate in start.keys():
+        for gate in start:
             if gate not in self.gate_names:
                 raise ValueError(f"Gate '{gate}' not found in device configuration.")
-        for gate in end.keys():
+        for gate in end:
             if gate not in self.gate_names:
                 raise ValueError(f"Gate '{gate}' not found in device configuration.")
 
@@ -268,46 +431,27 @@ class Device:
             for connection, component in vector.items()
             if not bool(np.isclose(component, 0))
         }
-        magnitude = float(
-            np.sqrt(np.sum([component**2 for component in vector.values()]))
-        )
-        direction = {
-            connection: vector[connection] / magnitude for connection in vector
-        }
-        dvs = {
-            connection: np.gradient(
-                np.linspace(
-                    # TODO: A proper gradient would respect the start and stop in correct ordering
-                    min(start_w_context[connection], end_w_context[connection]),
-                    max(start_w_context[connection], end_w_context[connection]),
-                    resolution,
-                )
-            ).reshape(-1, 1)
-            for connection in vector
-        }
-        # print(f"The dvs are {dvs}")
 
         result = {"start": start, "end": end, "resolution": resolution}
-        # print(f"this is the vg_all {vg_all}")
-        # print(f"this is the result dict {result}")
-        if self.sensor_config:
-            sensor_output, charge_states = self.model.charge_sensor_open(vg_all)
+        sensor_model = self._charge_sensed_model()
+
+        if sensor_model is not None:
+            sensor_output, charge_states = sensor_model.charge_sensor_open(
+                self.carrier_sign * vg_all
+            )
             result["sensor_output"] = sensor_output
             result["charge_states"] = charge_states
-            # TODO: The sign of the gradient should depend on the slope of the charge sensor when this measurement was taken
-            dz = np.gradient(sensor_output, axis=0)
-            dz_dv = np.sum(
-                [direction[conn] * dz / dvs[conn] for conn in vector],
+            t = np.linspace(0.0, 1.0, resolution)
+
+            dz_dt = np.gradient(
+                sensor_output,
+                t,
                 axis=0,
             )
-            # print(f"The shape of dz is {dz.shape}")
-            # print(f"The shape of dvs is {[dv.shape for dv in dvs.values()]}")
-            # print(f"The shape of dz_dv is {dz_dv.shape}")
-            result["differentiated_signal"] = dz_dv
-            # print("did a charge sensed thing in rays")
+
+            result["differentiated_signal"] = dz_dt
         else:
-            charge_states = self.model.ground_state_open(vg_all)
+            charge_states = self.model.ground_state_open(self.carrier_sign * vg_all)
             result["charge_states"] = charge_states
-            # print("did a not charge sensed thing in rays")
         result["trajectory"] = vg_all  # Include the trajectory for inspection
         return result

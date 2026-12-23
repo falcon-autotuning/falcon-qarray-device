@@ -18,17 +18,22 @@ typedef struct {
   EnvLocations env;
   Path *config_path;
   Path *plugin_path;
+
+  const char *scenario_name;
+  const char *device_config_source;
 } TestContext;
 
 static int global_group_setup(void **state) {
   TestContext *ctx = calloc(1, sizeof(TestContext));
-  if (!ctx)
+  if (!ctx) {
     return -1;
+  }
+  ctx->scenario_name = "single_sensor";
+  ctx->device_config_source = TEST_DEVICE_CONFIG_PATH;
 
-  ctx->env = prepare_environment(
-      "__API_REF__", ISA_PATH,
-      "__DEVICE_CONFIG_PATH__", TEST_DEVICE_CONFIG_PATH,
-      NULL);
+  ctx->env =
+      prepare_environment("__API_REF__", ISA_PATH, "__DEVICE_CONFIG_PATH__",
+                          TEST_DEVICE_CONFIG_PATH, NULL);
 
   ctx->config_path = path_clone(ctx->env.config_dir);
   path_push(ctx->config_path, "tests");
@@ -43,8 +48,9 @@ static int global_group_setup(void **state) {
 
 static int global_group_teardown(void **state) {
   TestContext *ctx = (TestContext *)*state;
-  if (!ctx)
+  if (!ctx) {
     return 0;
+  }
   cleanup_environment(&ctx->env);
   path_free(ctx->config_path);
   path_free(ctx->plugin_path);
@@ -54,10 +60,21 @@ static int global_group_teardown(void **state) {
 }
 
 static int test_setup_server_fixture(void **state) {
+
   TestContext *ctx = (TestContext *)*state;
-  assert_non_null((void *)ctx);
+
+  assert_non_null(ctx);
+
+  fprintf(stderr,
+          "\nStarting QARRAY integration fixture\n"
+          "  Scenario: %s\n"
+          "  Device configuration: %s\n",
+          ctx->scenario_name, ctx->device_config_source);
+
   start_server(TEST_LOG_TRACE);
+
   start_instrument(ctx->config_path, ctx->plugin_path, TEST_LOG_TRACE);
+
   return 0;
 }
 
@@ -146,7 +163,8 @@ static void test_scan_1d(void **state) {
       found_scan = true;
       assert_int_equal(output->steps[i].return_count, 1);
       assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_BUFFER);
-      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count, 51);
+      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count,
+                       51);
       break;
     }
   }
@@ -198,7 +216,8 @@ static void test_differential_scan_ray(void **state) {
       found_scan = true;
       assert_int_equal(output->steps[i].return_count, 1);
       assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_BUFFER);
-      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count, 51);
+      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count,
+                       51);
       break;
     }
   }
@@ -210,32 +229,32 @@ static void test_differential_scan_ray(void **state) {
 
 static void test_scan_2d(void **state) {
   (void)state;
-  const char *script =
-      "function main(ctx)\n"
-      "  ctx:log(\"Configuring 2D scan across channels 1 (axis 0) and 2 (axis 1)\")\n"
-      "  local cfg1 = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"CONFIGURE_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(cfg1, -0.3, 0.3, 20, 0)\n"
-      "  local cfg2 = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"CONFIGURE_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 2,\n"
-      "  })\n"
-      "  ctx:call(cfg2, -0.3, 0.3, 20, 1)\n"
-      "  local diff_scan = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"DIFFERENTIAL_SCAN\",\n"
-      "    group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  local res = ctx:call(diff_scan)\n"
-      "  ctx:log(\"DIFFERENTIAL_SCAN 2D finished\")\n"
-      "end\n";
+  const char *script = "function main(ctx)\n"
+                       "  ctx:log(\"Configuring 2D scan across channels 1 "
+                       "(axis 0) and 2 (axis 1)\")\n"
+                       "  local cfg1 = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"CONFIGURE_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(cfg1, -0.3, 0.3, 20, 0)\n"
+                       "  local cfg2 = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"CONFIGURE_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 2,\n"
+                       "  })\n"
+                       "  ctx:call(cfg2, -0.3, 0.3, 20, 1)\n"
+                       "  local diff_scan = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"DIFFERENTIAL_SCAN\",\n"
+                       "    group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  local res = ctx:call(diff_scan)\n"
+                       "  ctx:log(\"DIFFERENTIAL_SCAN 2D finished\")\n"
+                       "end\n";
 
   Map *map = map_new();
   const Result *output = perform_measurement(script, map);
@@ -250,7 +269,8 @@ static void test_scan_2d(void **state) {
       found_scan = true;
       assert_int_equal(output->steps[i].return_count, 1);
       assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_BUFFER);
-      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count, 400);
+      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count,
+                       400);
       break;
     }
   }
@@ -262,23 +282,22 @@ static void test_scan_2d(void **state) {
 
 static void test_get_and_set_bins(void **state) {
   (void)state;
-  const char *script =
-      "function main(ctx)\n"
-      "  local set_bins = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"SET_BINS\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(set_bins, 20)\n"
-      "  local get_bins = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"GET_BINS\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(get_bins)\n"
-      "end\n";
+  const char *script = "function main(ctx)\n"
+                       "  local set_bins = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"SET_BINS\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(set_bins, 20)\n"
+                       "  local get_bins = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"GET_BINS\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(get_bins)\n"
+                       "end\n";
 
   Map *map = map_new();
   const Result *output = perform_measurement(script, map);
@@ -305,13 +324,15 @@ static void test_get_and_set_bins(void **state) {
 
 static int multi_sensor_group_setup(void **state) {
   TestContext *ctx = calloc(1, sizeof(TestContext));
-  if (!ctx)
+  if (!ctx) {
     return -1;
+  }
+  ctx->scenario_name = "multi_sensor";
+  ctx->device_config_source = TEST_MULTI_SENSOR_CONFIG_PATH;
 
-  ctx->env = prepare_environment(
-      "__API_REF__", ISA_PATH,
-      "__DEVICE_CONFIG_PATH__", TEST_MULTI_SENSOR_CONFIG_PATH,
-      NULL);
+  ctx->env =
+      prepare_environment("__API_REF__", ISA_PATH, "__DEVICE_CONFIG_PATH__",
+                          TEST_MULTI_SENSOR_CONFIG_PATH, NULL);
 
   ctx->config_path = path_clone(ctx->env.config_dir);
   path_push(ctx->config_path, "tests");
@@ -340,31 +361,31 @@ static bool buffers_equal_f64(const buffer *a, const buffer *b, double tol) {
 
 static void test_multi_sensor_separate_traces(void **state) {
   (void)state;
-  /* Device has 5 gates (P1..P3, S1, S2) and 2 sensors -> getter channels 6 and 7 */
-  const char *script =
-      "function main(ctx)\n"
-      "  local cfg = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"CONFIGURE_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(cfg, -0.5, 0.5, 25, 0)\n"
-      "  local s0 = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"DIFFERENTIAL_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 6,\n"
-      "  })\n"
-      "  local s1 = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"DIFFERENTIAL_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 7,\n"
-      "  })\n"
-      "  ctx:call(s0)\n"
-      "  ctx:call(s1)\n"
-      "end\n";
+  /* Device has 5 gates (P1..P3, S1, S2) and 2 sensors -> getter channels 6 and
+   * 7 */
+  const char *script = "function main(ctx)\n"
+                       "  local cfg = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"CONFIGURE_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(cfg, -0.5, 0.5, 25, 0)\n"
+                       "  local s0 = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"DIFFERENTIAL_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 6,\n"
+                       "  })\n"
+                       "  local s1 = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"DIFFERENTIAL_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 7,\n"
+                       "  })\n"
+                       "  ctx:call(s0)\n"
+                       "  ctx:call(s1)\n"
+                       "end\n";
 
   Map *map = map_new();
   const Result *output = perform_measurement(script, map);
@@ -378,8 +399,10 @@ static void test_multi_sensor_separate_traces(void **state) {
     if (strcmp(output->steps[i].verb, "DIFFERENTIAL_SCAN") == 0) {
       assert_int_equal(output->steps[i].return_count, 1);
       assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_BUFFER);
-      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count, 25);
-      traces[scan_count] = read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
+      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count,
+                       25);
+      traces[scan_count] =
+          read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
       assert_non_null(traces[scan_count]);
       scan_count++;
     }
@@ -435,8 +458,10 @@ static void test_multi_sensor_3gate_ray(void **state) {
     if (strcmp(output->steps[i].verb, "DIFFERENTIAL_SCAN") == 0) {
       assert_int_equal(output->steps[i].return_count, 1);
       assert_int_equal(output->steps[i].returns[0].type, VAL_TYPE_BUFFER);
-      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count, 25);
-      traces[scan_count] = read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
+      assert_int_equal(output->steps[i].returns[0].value.buf_val.element_count,
+                       25);
+      traces[scan_count] =
+          read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
       assert_non_null(traces[scan_count]);
       scan_count++;
     }
@@ -452,24 +477,24 @@ static void test_multi_sensor_3gate_ray(void **state) {
 
 static void test_multi_sensor_out_of_range_getter_fails(void **state) {
   (void)state;
-  /* Channel 8 maps to sensor index 2, but device only has 2 sensors (indices 0, 1) */
-  const char *script =
-      "function main(ctx)\n"
-      "  local cfg = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"CONFIGURE_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(cfg, -0.3, 0.3, 15, 0)\n"
-      "  local bad = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"DIFFERENTIAL_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 8,\n"
-      "  })\n"
-      "  ctx:call(bad)\n"
-      "end\n";
+  /* Channel 8 maps to sensor index 2, but device only has 2 sensors (indices 0,
+   * 1) */
+  const char *script = "function main(ctx)\n"
+                       "  local cfg = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"CONFIGURE_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(cfg, -0.3, 0.3, 15, 0)\n"
+                       "  local bad = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"DIFFERENTIAL_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 8,\n"
+                       "  })\n"
+                       "  ctx:call(bad)\n"
+                       "end\n";
 
   Map *map = map_new();
   const Result *output = perform_measurement(script, map);
@@ -492,32 +517,31 @@ static void test_multi_sensor_out_of_range_getter_fails(void **state) {
 
 static void test_multi_sensor_cache_hit_and_invalidation(void **state) {
   (void)state;
-  const char *script =
-      "function main(ctx)\n"
-      "  local cfg = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"CONFIGURE_SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(cfg, -0.5, 0.5, 21, 0)\n"
-      "  local scan = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"SCAN\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 6,\n"
-      "  })\n"
-      "  ctx:call(scan)\n"
-      "  ctx:call(scan)\n"
-      "  local set_v = instrument_call_stack.new({\n"
-      "    instrument = \"QARRAY\",\n"
-      "    command = \"SET_VOLTAGE\",\n"
-      "    channel_group = \"source\",\n"
-      "    channel = 1,\n"
-      "  })\n"
-      "  ctx:call(set_v, 0.35)\n"
-      "  ctx:call(scan)\n"
-      "end\n";
+  const char *script = "function main(ctx)\n"
+                       "  local cfg = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"CONFIGURE_SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(cfg, -0.5, 0.5, 21, 0)\n"
+                       "  local scan = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"SCAN\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 6,\n"
+                       "  })\n"
+                       "  ctx:call(scan)\n"
+                       "  ctx:call(scan)\n"
+                       "  local set_v = instrument_call_stack.new({\n"
+                       "    instrument = \"QARRAY\",\n"
+                       "    command = \"SET_VOLTAGE\",\n"
+                       "    channel_group = \"source\",\n"
+                       "    channel = 1,\n"
+                       "  })\n"
+                       "  ctx:call(set_v, 0.35)\n"
+                       "  ctx:call(scan)\n"
+                       "end\n";
 
   Map *map = map_new();
   const Result *output = perform_measurement(script, map);
@@ -529,7 +553,8 @@ static void test_multi_sensor_cache_hit_and_invalidation(void **state) {
   int scan_count = 0;
   for (int i = 0; i < output->step_count && scan_count < 3; i++) {
     if (strcmp(output->steps[i].verb, "SCAN") == 0) {
-      scans[scan_count] = read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
+      scans[scan_count] =
+          read_buffer(output->steps[i].returns[0].value.buf_val.buffer_id);
       assert_non_null(scans[scan_count]);
       assert_int_equal(scans[scan_count]->element_count, 21);
       scan_count++;
@@ -538,7 +563,8 @@ static void test_multi_sensor_cache_hit_and_invalidation(void **state) {
   assert_int_equal(scan_count, 3);
   /* First two back-to-back calls hit cache and must match exactly */
   assert_true(buffers_equal_f64(scans[0], scans[1], 0.0));
-  /* SET_VOLTAGE invalidates cache, so third scan reflects new operating point */
+  /* SET_VOLTAGE invalidates cache, so third scan reflects new operating point
+   */
   assert_false(buffers_equal_f64(scans[0], scans[2], 1e-12));
 
   free_buffer(scans[0]);
@@ -555,15 +581,18 @@ int main(int argc, char **argv) {
   const struct CMUnitTest single_sensor_tests[] = {
       cmocka_unit_test_setup_teardown(test_startup, test_setup_server_fixture,
                                       test_teardown_server_fixture),
-      cmocka_unit_test_setup_teardown(test_set_and_get_voltage, test_setup_server_fixture,
+      cmocka_unit_test_setup_teardown(test_set_and_get_voltage,
+                                      test_setup_server_fixture,
                                       test_teardown_server_fixture),
       cmocka_unit_test_setup_teardown(test_scan_1d, test_setup_server_fixture,
                                       test_teardown_server_fixture),
-      cmocka_unit_test_setup_teardown(test_differential_scan_ray, test_setup_server_fixture,
+      cmocka_unit_test_setup_teardown(test_differential_scan_ray,
+                                      test_setup_server_fixture,
                                       test_teardown_server_fixture),
       cmocka_unit_test_setup_teardown(test_scan_2d, test_setup_server_fixture,
                                       test_teardown_server_fixture),
-      cmocka_unit_test_setup_teardown(test_get_and_set_bins, test_setup_server_fixture,
+      cmocka_unit_test_setup_teardown(test_get_and_set_bins,
+                                      test_setup_server_fixture,
                                       test_teardown_server_fixture),
   };
 
@@ -574,12 +603,12 @@ int main(int argc, char **argv) {
       cmocka_unit_test_setup_teardown(test_multi_sensor_3gate_ray,
                                       test_setup_server_fixture,
                                       test_teardown_server_fixture),
-      cmocka_unit_test_setup_teardown(test_multi_sensor_out_of_range_getter_fails,
-                                      test_setup_server_fixture,
-                                      test_teardown_server_fixture),
-      cmocka_unit_test_setup_teardown(test_multi_sensor_cache_hit_and_invalidation,
-                                      test_setup_server_fixture,
-                                      test_teardown_server_fixture),
+      cmocka_unit_test_setup_teardown(
+          test_multi_sensor_out_of_range_getter_fails,
+          test_setup_server_fixture, test_teardown_server_fixture),
+      cmocka_unit_test_setup_teardown(
+          test_multi_sensor_cache_hit_and_invalidation,
+          test_setup_server_fixture, test_teardown_server_fixture),
   };
 
   int rc = cmocka_run_group_tests(single_sensor_tests, global_group_setup,

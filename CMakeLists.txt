@@ -19,10 +19,12 @@ if(UNIX AND NOT APPLE)
 endif()
 
 # ── Build Options ─────────────────────────────────────────────────────────────
-option(BUILD_TESTS   "Build tests"                          ON)
-option(BUILD_PLUGINS "Build instrument plugins"             ON)
-option(USE_CCACHE    "Enable ccache or sccache if available" ON)
-option(ENABLE_PCH    "Enable precompiled headers"           ON)
+option(BUILD_TESTS    "Build tests"                           ON)
+option(BUILD_PLUGINS  "Build instrument plugins"              ON)
+option(USE_CCACHE     "Enable ccache or sccache if available" ON)
+option(ENABLE_PCH     "Enable precompiled headers"            ON)
+option(BUILD_EXAMPLES "Build optional QArray visualization examples" OFF)
+option(BUILD_INTEGRATION_TESTS "Build tests requiring instrument-script-server" OFF)
 
 # ── Compiler cache ───────────────────────────────────────────────────────────
 if(USE_CCACHE)
@@ -139,97 +141,17 @@ if(BUILD_PLUGINS)
   )
 endif()
 
-# ── Tests & Embed Bundle ─────────────────────────────────────────────────────
+# ── Tests ────────────────────────────────────────────────────
+
 if(BUILD_TESTS)
   enable_testing()
+  add_subdirectory(tests)
+endif()
 
-  find_package(GTest CONFIG REQUIRED)
-  find_package(isa-test-utils CONFIG REQUIRED)
-  find_package(cmocka CONFIG REQUIRED)
+# ── Optional visualization examples ─────────────────────────
 
-  # C++ GTest unit tests
-  set(FALCON_DEV_PYTHON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src")
-  set(FALCON_DEV_SITE_PACKAGES "${PYTHON_SITE_PACKAGES}")
-
-  add_executable(falcon-qarray-device_tests
-    tests/test_device.cpp
-  )
-  target_include_directories(falcon-qarray-device_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-  )
-  target_link_libraries(falcon-qarray-device_tests PRIVATE
-    falcon-qarray-device
-    GTest::gtest
-    pybind11::embed
-  )
-  include(GoogleTest)
-  gtest_discover_tests(falcon-qarray-device_tests
-    PROPERTIES
-      ENVIRONMENT
-        "FALCON_QARRAY_PYTHON_PATH=${FALCON_DEV_PYTHON_PATH};FALCON_QARRAY_VENV_SITE_PACKAGES=${FALCON_DEV_SITE_PACKAGES}"
-  )
-
-  # ISA Test Utils Bundle & cmocka integration test
-  if(BUILD_PLUGINS)
-    file(GLOB_RECURSE ISA_FILES    "${CMAKE_SOURCE_DIR}/isa/*")
-    file(GLOB_RECURSE CONFIG_FILES "${CMAKE_SOURCE_DIR}/tests/config/*")
-
-    set(GENERATED_INCLUDE_DIR
-      ${CMAKE_CURRENT_BINARY_DIR}/include/falcon-qarray-device)
-    file(MAKE_DIRECTORY ${GENERATED_INCLUDE_DIR})
-
-    set(EMBED_HEADER ${GENERATED_INCLUDE_DIR}/embedded_bundle.h)
-    isa_test_utils_embed_bundle(
-      OUTPUT ${EMBED_HEADER}
-      ISA_FILES ${ISA_FILES}
-      CONFIG_FILES ${CONFIG_FILES}
-    )
-    add_custom_target(embed_bundle ALL DEPENDS ${EMBED_HEADER})
-
-    add_executable(qarray-instrument-test
-      tests/test_plugin.c
-    )
-    add_dependencies(qarray-instrument-test embed_bundle qarray_plugin)
-
-    target_compile_definitions(qarray-instrument-test PRIVATE
-      BUILD_PLUGIN_PATH="$<TARGET_FILE:qarray_plugin>"
-      TEST_DEVICE_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/config/test-qarray-device.yml"
-      TEST_MULTI_SENSOR_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/config/test-2s.yml"
-    )
-
-    target_include_directories(qarray-instrument-test PRIVATE
-      ${CMAKE_CURRENT_BINARY_DIR}/include
-      ${CMAKE_CURRENT_SOURCE_DIR}/include
-    )
-
-    target_link_libraries(qarray-instrument-test PRIVATE
-      instrument-plugin-api::host
-      instrument-plugin-api::plugin
-      instrument-data::instrument-data
-      isa-test-utils::isa-test-utils
-      cmocka::cmocka
-    )
-
-    add_test(NAME qarray-instrument-test COMMAND qarray-instrument-test)
-
-    set(PLUGIN_SEARCH_PATHS
-      "${CMAKE_BINARY_DIR}"
-      "${CMAKE_BINARY_DIR}/lib"
-    )
-    if(WIN32)
-      set(PATH_SEPARATOR ";")
-    else()
-      set(PATH_SEPARATOR ":")
-    endif()
-    string(REPLACE ";" "${PATH_SEPARATOR}"
-           PLUGIN_SEARCH_PATH_ENV "${PLUGIN_SEARCH_PATHS}")
-    set(VCPKG_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/x64-linux-dynamic/lib")
-
-    set_tests_properties(qarray-instrument-test PROPERTIES
-      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-      ENVIRONMENT "PATH=${PLUGIN_SEARCH_PATH_ENV}${PATH_SEPARATOR}$ENV{PATH};LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}${PATH_SEPARATOR}${VCPKG_LIB_DIR}${PATH_SEPARATOR}$ENV{LD_LIBRARY_PATH};FALCON_QARRAY_PYTHON_PATH=${FALCON_DEV_PYTHON_PATH};FALCON_QARRAY_VENV_SITE_PACKAGES=${FALCON_DEV_SITE_PACKAGES}"
-    )
-  endif()
+if(BUILD_EXAMPLES)
+  add_subdirectory(examples)
 endif()
 
 # ── Installation rules ────────────────────────────────────────────────────────

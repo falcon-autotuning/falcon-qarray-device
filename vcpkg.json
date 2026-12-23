@@ -7,6 +7,10 @@
   "dependencies": [
     "cmocka",
     {
+      "name": "plplot",
+      "default-features": false
+    },
+    {
       "name": "isa-test-utils",
       "version>=": "1.2.6"
     },
@@ -29,6 +33,14 @@
     {
       "name": "gtest",
       "version>=": "1.16.0"
+    },
+    {
+      "name": "isa-test-utils",
+      "host": true
+    },
+    {
+      "name": "instrument-script-server",
+      "host": true
     }
   ],
   "builtin-baseline": "e5a1490e1409d175932ef6014519e9ae149ddb7c"

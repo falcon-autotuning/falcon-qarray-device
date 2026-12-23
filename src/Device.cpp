@@ -30,7 +30,7 @@ struct InterpreterGuard {
 private:
   py::scoped_interpreter interp_;
 
-  InterpreterGuard() : interp_() {
+  InterpreterGuard() {
     // After the interpreter starts, immediately configure sys.path so that:
     //   1. qarray + numpy (in the venv site-packages) are importable
     //   2. device.py (in the install tree) is importable
@@ -77,10 +77,10 @@ numpy_to_vector(const py::object &arr) {
   std::vector<int> shape;
   shape.reserve(buf.ndim);
   for (py::ssize_t i = 0; i < buf.ndim; ++i) {
-    shape.push_back(static_cast<int>(buf.shape[i]));
+    shape.push_back(static_cast<int>(buf.shape.at(i)));
   }
 
-  const double *ptr = static_cast<const double *>(buf.ptr);
+  const auto *ptr = static_cast<const double *>(buf.ptr);
   return {std::vector<double>(ptr, ptr + buf.size), shape};
 }
 
@@ -234,8 +234,8 @@ ScanResult2D Device::scan_2d(const std::string &x_gate,
   ScanResult2D out;
   out.x_gate = x_gate;
   out.y_gate = y_gate;
-  out.x_range = x_range;
-  out.y_range = y_range;
+  out.x_range = std::move(x_range);
+  out.y_range = std::move(y_range);
   out.resolution = resolution;
 
   // Helper lambda to rotate 180 degrees about the anti-diagonal (x=-y)
@@ -245,15 +245,20 @@ ScanResult2D Device::scan_2d(const std::string &x_gate,
     for (int i = 0; i < resolution; ++i) {
       for (int j = 0; j < resolution; ++j) {
         // 180-degree rotation: (i,j) -> (resolution-1-i, resolution-1-j)
-        rotated[(resolution - 1 - i) * resolution + (resolution - 1 - j)] =
-            input[i * resolution + j];
+        rotated.at(((resolution - 1 - i) * resolution) + (resolution - 1 - j)) =
+            input.at((i * resolution) + j);
       }
     }
     return rotated;
   };
 
+  py::object raw_charge_states = result.attr("get")("charge_states");
+  if (raw_charge_states.is_none()) {
+    throw std::runtime_error("Missing 'charge_states' in scan_2d result");
+  }
+
   auto [charge_states, charge_states_shape] =
-      numpy_int_to_double_vector(result["charge_states"]);
+      numpy_int_to_double_vector(raw_charge_states);
   if (accumulation_mode_ && charge_states_shape.size() == 3) {
     out.charge_states = rotate_180_antidiagonal(charge_states);
   } else {
@@ -263,8 +268,13 @@ ScanResult2D Device::scan_2d(const std::string &x_gate,
 
   if (result.contains("sensor_output")) {
     out.has_sensor = true;
+    py::object raw_sensor_output = result.attr("get")("sensor_output");
+    if (raw_sensor_output.is_none()) {
+      throw std::runtime_error("Missing 'sensor_output' in scan_2d result");
+    }
+
     auto [sensor_output, sensor_output_shape] =
-        numpy_to_vector(result["sensor_output"]);
+        numpy_to_vector(raw_sensor_output);
     if (accumulation_mode_ && sensor_output_shape.size() == 3) {
       out.sensor_output = rotate_180_antidiagonal(sensor_output);
     } else {
@@ -272,8 +282,15 @@ ScanResult2D Device::scan_2d(const std::string &x_gate,
     }
     out.sensor_output_shape = std::move(sensor_output_shape);
 
+    py::object raw_differentiated_signal =
+        result.attr("get")("differentiated_signal");
+    if (raw_differentiated_signal.is_none()) {
+      throw std::runtime_error(
+          "Missing 'differentiated_signal' in scan_2d result");
+    }
+
     auto [differentiated_signal, differentiated_signal_shape] =
-        numpy_to_vector(result["differentiated_signal"]);
+        numpy_to_vector(raw_differentiated_signal);
     if (accumulation_mode_ && differentiated_signal_shape.size() == 3) {
       out.differentiated_signal =
           rotate_180_antidiagonal(differentiated_signal);
@@ -299,11 +316,16 @@ ScanResult1D Device::scan_1d(const std::string &gate,
 
   ScanResult1D out;
   out.gate = gate;
-  out.v_range = v_range;
+  out.v_range = std::move(v_range);
   out.resolution = resolution;
 
+  py::object raw_charge_states = result.attr("get")("charge_states");
+  if (raw_charge_states.is_none()) {
+    throw std::runtime_error("Missing 'charge_states' in result");
+  }
+
   auto [charge_states, charge_states_shape] =
-      numpy_int_to_double_vector(result["charge_states"]);
+      numpy_int_to_double_vector(raw_charge_states);
   if (accumulation_mode_) {
     std::reverse(charge_states.begin(), charge_states.end());
   }
@@ -312,16 +334,27 @@ ScanResult1D Device::scan_1d(const std::string &gate,
 
   if (result.contains("sensor_output")) {
     out.has_sensor = true;
+    py::object raw_sensor_output = result.attr("get")("sensor_output");
+    if (raw_sensor_output.is_none()) {
+      throw std::runtime_error("Missing 'sensor_output' in result");
+    }
+
     auto [sensor_output, sensor_output_shape] =
-        numpy_to_vector(result["sensor_output"]);
+        numpy_to_vector(raw_sensor_output);
     if (accumulation_mode_) {
       std::reverse(sensor_output.begin(), sensor_output.end());
     }
     out.sensor_output = std::move(sensor_output);
     out.sensor_output_shape = std::move(sensor_output_shape);
 
+    py::object raw_differentiated_signal =
+        result.attr("get")("differentiated_signal");
+    if (raw_differentiated_signal.is_none()) {
+      throw std::runtime_error("Missing 'differentiated_signal' in result");
+    }
+
     auto [differentiated_signal, differentiated_signal_shape] =
-        numpy_to_vector(result["differentiated_signal"]);
+        numpy_to_vector(raw_differentiated_signal);
     if (accumulation_mode_) {
       std::reverse(differentiated_signal.begin(), differentiated_signal.end());
     }
@@ -351,15 +384,25 @@ ScanResultRay Device::scan_ray(const std::map<std::string, double> &start,
   out.start = start;
   out.end = end;
   out.resolution = resolution;
+  py::object raw_charge_states = result.attr("get")("charge_states");
+  if (raw_charge_states.is_none()) {
+    throw std::runtime_error("Missing 'charge_states' in result");
+  }
+
   auto [charge_states, charge_states_shape] =
-      numpy_int_to_double_vector(result["charge_states"]);
+      numpy_int_to_double_vector(raw_charge_states);
   if (accumulation_mode_) {
     std::reverse(charge_states.begin(), charge_states.end());
   }
   out.charge_states = std::move(charge_states);
   out.charge_states_shape = std::move(charge_states_shape);
 
-  auto [trajectory, trajectory_shape] = numpy_to_vector(result["trajectory"]);
+  py::object raw_trajectory = result.attr("get")("trajectory");
+  if (raw_trajectory.is_none()) {
+    throw std::runtime_error("Missing 'trajectory' in result");
+  }
+
+  auto [trajectory, trajectory_shape] = numpy_to_vector(raw_trajectory);
   if (accumulation_mode_) {
     std::reverse(trajectory.begin(), trajectory.end());
   }
@@ -368,16 +411,27 @@ ScanResultRay Device::scan_ray(const std::map<std::string, double> &start,
 
   if (result.contains("sensor_output")) {
     out.has_sensor = true;
+    py::object raw_sensor_output = result.attr("get")("sensor_output");
+    if (raw_sensor_output.is_none()) {
+      throw std::runtime_error("Missing 'sensor_output' in result");
+    }
+
     auto [sensor_output, sensor_output_shape] =
-        numpy_to_vector(result["sensor_output"]);
+        numpy_to_vector(raw_sensor_output);
     if (accumulation_mode_) {
       std::reverse(sensor_output.begin(), sensor_output.end());
     }
     out.sensor_output = std::move(sensor_output);
     out.sensor_output_shape = std::move(sensor_output_shape);
 
+    py::object raw_differentiated_signal =
+        result.attr("get")("differentiated_signal");
+    if (raw_differentiated_signal.is_none()) {
+      throw std::runtime_error("Missing 'differentiated_signal' in result");
+    }
+
     auto [differentiated_signal, differentiated_signal_shape] =
-        numpy_to_vector(result["differentiated_signal"]);
+        numpy_to_vector(raw_differentiated_signal);
     if (accumulation_mode_) {
       std::reverse(differentiated_signal.begin(), differentiated_signal.end());
     }
